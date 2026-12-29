@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test-validate-package:
+  ci:
     name: Test, validate, and package
     runs-on: ubuntu-latest
 
@@ -31,7 +31,7 @@ jobs:
           node-version: "22"
 
       - name: Run application tests
-        run: node --test FoundDesk_Application/tests/items.test.js
+        run: node --test tests/items.test.js
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
@@ -39,15 +39,15 @@ jobs:
           terraform_version: "1.17.0"
 
       - name: Check Terraform formatting
-        working-directory: FoundDesk_Application/infra
+        working-directory: infra
         run: terraform fmt -check -recursive
 
       - name: Initialize Terraform without Azure backend
-        working-directory: FoundDesk_Application/infra
+        working-directory: infra
         run: terraform init -backend=false -input=false -lockfile=readonly
 
       - name: Validate Terraform
-        working-directory: FoundDesk_Application/infra
+        working-directory: infra
         run: terraform validate
 
       - name: Package website
@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/site
-          cp -R FoundDesk_Application/site/. dist/site/
+          cp -R site/. dist/site/
 
           python3 - <<'PY'
           import json
@@ -112,7 +112,7 @@ jobs:
           print("FoundDesk package verified")
           PY
 
-      - name: Upload build artifact
+      - name: Upload versioned ZIP artifact
         uses: actions/upload-artifact@v4
         with:
           name: founddesk-${{ github.sha }}
@@ -121,3 +121,24 @@ jobs:
             dist/founddesk.zip.sha256
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: ci
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish site
+        id: deployment
+        uses: actions/deploy-pages@v4
