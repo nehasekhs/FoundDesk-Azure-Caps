@@ -1,4 +1,3 @@
-
 modules:
   http_2xx:
     prober: http
@@ -6,4 +5,3 @@ modules:
     http:
       method: GET
       preferred_ip_protocol: ip4
-EOF

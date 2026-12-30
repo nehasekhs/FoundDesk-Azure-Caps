@@ -28,4 +28,4 @@ groups:
         annotations:
           summary: "Node Exporter is unavailable"
           description: "VM metrics exporter is not being collected."
-EOF
+
