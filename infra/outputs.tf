@@ -48,6 +48,11 @@ output "releases_container_name" {
   value       = azurerm_storage_container.releases.name
 }
 
+output "runtime_identity_id" {
+  description = "Resource ID of the user-assigned identity attached to the FoundDesk VM."
+  value       = var.runtime_identity_id
+}
+
 output "ssh_command" {
   description = "SSH command using your local private key."
   value       = "ssh -i ~/.ssh/founddesk-key ${var.admin_username}@${azurerm_public_ip.pip.ip_address}"
@@ -57,5 +62,4 @@ output "ssh_tunnel_command" {
   description = "Local SSH port-forwarding command for FoundDesk (8080), Grafana (3000), and Prometheus (9090)."
   value       = "ssh -i ~/.ssh/founddesk-key -N -L 8080:127.0.0.1:80 -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 ${var.admin_username}@${azurerm_public_ip.pip.ip_address}"
 }
-
 

@@ -147,24 +147,15 @@ jobs:
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
-      TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      TF_VAR_resource_group_name: ${{ vars.AZURE_RESOURCE_GROUP }}
-      TF_VAR_admin_ip_cidr: ${{ vars.AZURE_ADMIN_IP_CIDR }}
-      TF_VAR_ssh_public_key: ${{ secrets.AZURE_SSH_PUBLIC_KEY }}
-      TF_VAR_runtime_identity_id: ${{ vars.AZURE_RUNTIME_IDENTITY_ID }}
-      TF_VAR_artifacts_storage_account_name: ${{ vars.AZURE_ARTIFACT_STORAGE_ACCOUNT }}
-      TF_VAR_artifact_container_name: ${{ vars.AZURE_ARTIFACT_CONTAINER }}
-      TF_VAR_vm_name: ${{ vars.AZURE_VM_NAME }}
       ROLLBACK_SHA: ${{ inputs.rollback_sha }}
       AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME }}
-      AZURE_ARTIFACT_STORAGE_ACCOUNT: ${{ vars.AZURE_ARTIFACT_STORAGE_ACCOUNT }}
-      AZURE_ARTIFACT_CONTAINER: ${{ vars.AZURE_ARTIFACT_CONTAINER }}
-      AZURE_RUNTIME_IDENTITY_ID: ${{ vars.AZURE_RUNTIME_IDENTITY_ID }}
-      AZURE_STATE_RESOURCE_GROUP: ${{ vars.AZURE_STATE_RESOURCE_GROUP }}
-      AZURE_STATE_STORAGE_ACCOUNT: ${{ vars.AZURE_STATE_STORAGE_ACCOUNT }}
-      AZURE_STATE_CONTAINER: ${{ vars.AZURE_STATE_CONTAINER }}
-      AZURE_STATE_KEY: ${{ vars.AZURE_STATE_KEY }}
+      AZURE_ARTIFACT_STORAGE_ACCOUNT: ${{ vars.RELEASE_STORAGE_ACCOUNT }}
+      AZURE_ARTIFACT_CONTAINER: ${{ vars.RELEASE_CONTAINER }}
+      AZURE_STATE_RESOURCE_GROUP: ${{ vars.TF_STATE_RESOURCE_GROUP }}
+      AZURE_STATE_STORAGE_ACCOUNT: ${{ vars.TF_STATE_STORAGE_ACCOUNT }}
+      AZURE_STATE_CONTAINER: ${{ vars.TF_STATE_CONTAINER }}
+      AZURE_STATE_KEY: ${{ vars.TF_STATE_KEY }}
 
     steps:
       - name: Check out repository
@@ -195,9 +186,8 @@ jobs:
           set -euo pipefail
           required_values=(
             "$ARM_CLIENT_ID" "$ARM_TENANT_ID" "$ARM_SUBSCRIPTION_ID"
-            "$TF_VAR_resource_group_name" "$TF_VAR_admin_ip_cidr" "$TF_VAR_ssh_public_key"
-            "$TF_VAR_runtime_identity_id" "$TF_VAR_artifacts_storage_account_name"
-            "$AZURE_RESOURCE_GROUP" "$AZURE_VM_NAME" "$AZURE_ARTIFACT_CONTAINER"
+            "$AZURE_RESOURCE_GROUP" "$AZURE_VM_NAME" "$AZURE_ARTIFACT_STORAGE_ACCOUNT"
+            "$AZURE_ARTIFACT_CONTAINER"
             "$AZURE_STATE_RESOURCE_GROUP" "$AZURE_STATE_STORAGE_ACCOUNT"
             "$AZURE_STATE_CONTAINER" "$AZURE_STATE_KEY"
           )
@@ -235,14 +225,11 @@ jobs:
           set -euo pipefail
           terraform validate
           if terraform plan -input=false -no-color -out=tfplan \
-            -var="subscription_id=${TF_VAR_subscription_id}" \
-            -var="resource_group_name=${TF_VAR_resource_group_name}" \
-            -var="admin_ip_cidr=${TF_VAR_admin_ip_cidr}" \
-            -var="ssh_public_key=${TF_VAR_ssh_public_key}" \
-            -var="runtime_identity_id=${TF_VAR_runtime_identity_id}" \
-            -var="artifacts_storage_account_name=${TF_VAR_artifacts_storage_account_name}" \
-            -var="artifact_container_name=${TF_VAR_artifact_container_name}" \
-            -var="vm_name=${TF_VAR_vm_name}" \
+            -var="subscription_id=${ARM_SUBSCRIPTION_ID}" \
+            -var="resource_group_name=${AZURE_RESOURCE_GROUP}" \
+            -var="artifacts_storage_account_name=${AZURE_ARTIFACT_STORAGE_ACCOUNT}" \
+            -var="artifact_container_name=${AZURE_ARTIFACT_CONTAINER}" \
+            -var="vm_name=${AZURE_VM_NAME}" \
             > "$RUNNER_TEMP/terraform-plan.txt"; then
             summary="$(grep -E '^(Plan: [0-9]+ to add|No changes[.])' "$RUNNER_TEMP/terraform-plan.txt" | tail -n 1 || true)"
             if [[ -z "$summary" ]]; then
@@ -363,7 +350,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          identity_client_id="$(az identity show --ids "$AZURE_RUNTIME_IDENTITY_ID" --query clientId --output tsv)"
+          runtime_identity_id="$(terraform -chdir=infra output -raw runtime_identity_id)"
+          identity_client_id="$(az identity show --ids "$runtime_identity_id" --query clientId --output tsv)"
           if [[ -z "$identity_client_id" ]]; then
             echo "Could not resolve the VM managed identity client ID." >&2
             exit 1
