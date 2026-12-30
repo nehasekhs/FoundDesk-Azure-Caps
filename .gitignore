@@ -7,16 +7,16 @@
 *.tfvars.json
 crash.log
 crash.*.log
- 
+
 # SSH private keys
 *.pem
 *.key
 id_rsa
 id_ed25519
- 
+
 # Local secrets
 .env
 .env.*
- 
+
 # Logs
 *.log
