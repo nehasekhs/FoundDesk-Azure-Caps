@@ -1,0 +1,31 @@
+
+groups:
+  - name: founddesk-alerts
+    rules:
+      - alert: FoundDeskDown
+        expr: probe_success{job="founddesk"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "FoundDesk application is down"
+          description: "The FoundDesk health endpoint has failed for one minute."
+
+      - alert: FoundDeskProbeDataMissing
+        expr: absent_over_time(probe_success{job="founddesk"}[2m])
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "FoundDesk probe data is missing"
+          description: "Prometheus has not received FoundDesk probe data for two minutes."
+
+      - alert: NodeExporterDown
+        expr: up{job="node_exporter"} == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Node Exporter is unavailable"
+          description: "VM metrics exporter is not being collected."
+EOF
