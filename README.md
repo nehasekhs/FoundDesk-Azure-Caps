@@ -19,12 +19,34 @@ Linux/macOS use curl.
 ## Initial acceptance
 Reset if using a previous browser session. Six items, four unclaimed, two returned; version 1.0.0. Filter Stationery + search Library: F101 only. Clear filters. Register "Blue water bottle", Library, Accessories, 2026-12-28: F107, counts 7/5/2. Refresh preserves record. Mark F107 returned: 7/4/3; undo: 7/5/2. Reset: 6/4/2. Blank fields or invalid calendar date rejected. Six Node tests pass. The health JSON indicates static reachability, not a backend health check.
 
-## GitHub Actions and deployment
-The repository-root `.github/workflows/ci.yml` runs the item tests, Terraform formatting and validation checks, then creates a SHA-stamped ZIP containing only `site/` and publishes it as a GitHub Actions artifact. On a successful push to `main`, the `deploy` job publishes the static site to GitHub Pages; pull requests run CI but do not deploy. The site stores records in each browser's local storage, so this publishes the static demo rather than a shared production register or the Azure VM infrastructure.
+## GitHub Actions and Azure deployment
+The repository-root `.github/workflows/ci.yml` runs the item tests, Terraform formatting and validation checks, then creates a SHA-stamped ZIP containing only `site/` and publishes it as a GitHub Actions artifact. Pull requests run CI and package checks only; they do not receive an Azure token, access remote Terraform state, or deploy. A successful push to `main` proceeds to the protected Azure deployment job. A manual run on `main` can redeploy a retained release by supplying its full commit SHA as `rollback_sha`; leave it blank to deploy the current run's package.
 
-To enable deployment, open the repository's **Settings → Pages**, choose **GitHub Actions** as the build and deployment source, then push to `main` or run **Actions → FoundDesk CI/CD → Run workflow** on `main`. After CI succeeds, the `Deploy to GitHub Pages` job runs and publishes the site. Its URL appears in the job's `github-pages` environment. The versioned ZIP is also available under the run's **Artifacts** section for manual download.
+Before enabling the Azure job, configure the GitHub **`azure-production` environment** with required reviewers and restrict it to the protected `main` branch. Configure an Entra federated credential for this environment's GitHub OIDC subject (`repo:<owner>/<repository>:environment:azure-production`), audience `api://AzureADTokenExchange`. The approved service principal needs only the trainer-approved permissions to manage the FoundDesk resources and upload the release ZIP/checksum. The VM's existing user-assigned managed identity needs read access to the private release container. Do not add a client secret, storage key, SAS token, or private SSH key.
 
-The workflow does not provision Azure resources or deploy to the Azure VM. Those are separate from publishing this static site and require an authorized Azure deployment identity and target configuration. V2 review-due filter and aging summary are deliberately absent — see assignment.
+Add these values as GitHub **environment variables** for `azure-production`:
+
+| Variable | Purpose |
+| --- | --- |
+| `AZURE_CLIENT_ID` | OIDC application/service-principal client ID |
+| `AZURE_TENANT_ID` | Entra tenant ID |
+| `AZURE_SUBSCRIPTION_ID` | Approved Azure subscription ID |
+| `AZURE_RESOURCE_GROUP` | Existing resource group used by the FoundDesk VM |
+| `AZURE_VM_NAME` | Terraform-managed FoundDesk VM name |
+| `AZURE_ADMIN_IP_CIDR` | Approved SSH source CIDR used by Terraform |
+| `AZURE_RUNTIME_IDENTITY_ID` | Resource ID of the pre-provisioned VM user-assigned identity |
+| `AZURE_ARTIFACT_STORAGE_ACCOUNT` | Storage account holding the private release container |
+| `AZURE_ARTIFACT_CONTAINER` | Private container; Terraform creates `founddesk-releases` |
+| `AZURE_STATE_RESOURCE_GROUP` | Resource group containing the pre-provisioned Terraform state account |
+| `AZURE_STATE_STORAGE_ACCOUNT` | Pre-provisioned remote-state storage account |
+| `AZURE_STATE_CONTAINER` | Team-specific private state container |
+| `AZURE_STATE_KEY` | Stable team-specific state blob name |
+
+Add `AZURE_SSH_PUBLIC_KEY` as a GitHub **environment secret**. It must contain only the approved public SSH key. The workflow supplies the Terraform inputs from these values, initializes the configured AzureRM backend using Entra/OIDC, saves a plan and applies that exact plan in the protected job. The saved plan and state are not uploaded as workflow artifacts. The deploy step stores immutable packages under `releases/<commit-sha>/`, then uses Azure VM Run Command to have the VM's managed identity download and checksum-verify the release, atomically activate it in Nginx, and verify the live health and version endpoints. If the smoke test fails, the VM attempts to restore its previous release and the workflow fails.
+
+The Azure OIDC identity must be authorized for the resource group, the artifact container, and the remote-state container at the scopes required by the trainer. The state container and key must be dedicated to this team. A retained release is available for rollback only while its package remains in the private Azure Blob container; GitHub workflow artifacts are retained for 30 days.
+
+The site stores records in each browser's local storage, so Azure deployment publishes the static demo, not a shared production lost-and-found register. The existing Terraform configuration and VM must match the GitHub environment values before the first deployment. The workflow does not create or alter Entra identities or role assignments. V2 review-due filter and aging summary are described in the assignment.
 
 ## Terraform backend setup
 The Azure state Storage Account and private `tfstate` container must exist before Terraform can initialize its remote backend. Bootstrap them once with local state, then initialize the main configuration with the checked-in backend settings. From a terminal with Azure CLI signed in to the intended subscription:

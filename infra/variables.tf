@@ -87,13 +87,19 @@ variable "ssh_public_key" {
 variable "bootstrap_script_path" {
   description = "Path to the cloud-init bootstrap script relative to infra/."
   type        = string
-  default     = "../../scripts/bootstrap.sh"
+  default     = "../scripts/bootstrap.sh"
 }
 
 variable "artifacts_storage_account_name" {
   description = "Globally unique Storage Account used for FoundDesk artifacts and Terraform state."
   type        = string
   default     = "founddeskblob08"
+}
+
+variable "artifact_container_name" {
+  description = "Private Blob container used for versioned FoundDesk release packages."
+  type        = string
+  default     = "founddesk-releases"
 }
 
 variable "runtime_identity_id" {

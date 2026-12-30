@@ -8,13 +8,18 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      rollback_sha:
+        description: "Optional 40-character commit SHA of a retained release to redeploy"
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: founddesk-${{ github.ref }}
-  cancel-in-progress: true
+  group: founddesk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   test-validate-package:
@@ -23,10 +28,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
 
@@ -34,7 +39,7 @@ jobs:
         run: node --test ./tests/items.test.js
 
       - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: "1.17.0"
 
@@ -113,7 +118,8 @@ jobs:
           PY
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.rollback_sha == '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: founddesk-${{ github.sha }}
           path: |
@@ -121,3 +127,279 @@ jobs:
             dist/founddesk.zip.sha256
           if-no-files-found: error
           retention-days: 30
+
+  deploy-azure:
+    name: Provision and deploy to Azure
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: test-validate-package
+    runs-on: ubuntu-latest
+    environment:
+      name: azure-production
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: founddesk-azure-release
+      cancel-in-progress: false
+    env:
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_resource_group_name: ${{ vars.AZURE_RESOURCE_GROUP }}
+      TF_VAR_admin_ip_cidr: ${{ vars.AZURE_ADMIN_IP_CIDR }}
+      TF_VAR_ssh_public_key: ${{ secrets.AZURE_SSH_PUBLIC_KEY }}
+      TF_VAR_runtime_identity_id: ${{ vars.AZURE_RUNTIME_IDENTITY_ID }}
+      TF_VAR_artifacts_storage_account_name: ${{ vars.AZURE_ARTIFACT_STORAGE_ACCOUNT }}
+      TF_VAR_artifact_container_name: ${{ vars.AZURE_ARTIFACT_CONTAINER }}
+      TF_VAR_vm_name: ${{ vars.AZURE_VM_NAME }}
+      ROLLBACK_SHA: ${{ inputs.rollback_sha }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME }}
+      AZURE_ARTIFACT_STORAGE_ACCOUNT: ${{ vars.AZURE_ARTIFACT_STORAGE_ACCOUNT }}
+      AZURE_ARTIFACT_CONTAINER: ${{ vars.AZURE_ARTIFACT_CONTAINER }}
+      AZURE_RUNTIME_IDENTITY_ID: ${{ vars.AZURE_RUNTIME_IDENTITY_ID }}
+      AZURE_STATE_RESOURCE_GROUP: ${{ vars.AZURE_STATE_RESOURCE_GROUP }}
+      AZURE_STATE_STORAGE_ACCOUNT: ${{ vars.AZURE_STATE_STORAGE_ACCOUNT }}
+      AZURE_STATE_CONTAINER: ${{ vars.AZURE_STATE_CONTAINER }}
+      AZURE_STATE_KEY: ${{ vars.AZURE_STATE_KEY }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Download this run's package
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.rollback_sha == '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: founddesk-${{ github.sha }}
+          path: dist
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: "1.17.0"
+
+      - name: Sign in to Azure with GitHub OIDC
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+
+      - name: Validate Azure deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          required_values=(
+            "$ARM_CLIENT_ID" "$ARM_TENANT_ID" "$ARM_SUBSCRIPTION_ID"
+            "$TF_VAR_resource_group_name" "$TF_VAR_admin_ip_cidr" "$TF_VAR_ssh_public_key"
+            "$TF_VAR_runtime_identity_id" "$TF_VAR_artifacts_storage_account_name"
+            "$AZURE_RESOURCE_GROUP" "$AZURE_VM_NAME" "$AZURE_ARTIFACT_CONTAINER"
+            "$AZURE_STATE_RESOURCE_GROUP" "$AZURE_STATE_STORAGE_ACCOUNT"
+            "$AZURE_STATE_CONTAINER" "$AZURE_STATE_KEY"
+          )
+          for value in "${required_values[@]}"; do
+            if [[ -z "$value" ]]; then
+              echo "A required Azure GitHub environment value is missing." >&2
+              exit 1
+            fi
+          done
+          if [[ -n "$ROLLBACK_SHA" && ! "$ROLLBACK_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "rollback_sha must be a full 40-character lowercase commit SHA." >&2
+            exit 1
+          fi
+
+      - name: Initialize Terraform with the protected remote state
+        working-directory: ./infra
+        run: |
+          terraform init \
+            -input=false \
+            -lockfile=readonly \
+            -backend-config="resource_group_name=${AZURE_STATE_RESOURCE_GROUP}" \
+            -backend-config="storage_account_name=${AZURE_STATE_STORAGE_ACCOUNT}" \
+            -backend-config="container_name=${AZURE_STATE_CONTAINER}" \
+            -backend-config="key=${AZURE_STATE_KEY}" \
+            -backend-config="subscription_id=${ARM_SUBSCRIPTION_ID}" \
+            -backend-config="tenant_id=${ARM_TENANT_ID}" \
+            -backend-config="client_id=${ARM_CLIENT_ID}" \
+            -backend-config="use_oidc=true" \
+            -backend-config="use_azuread_auth=true"
+
+      - name: Validate and create a saved Terraform plan
+        working-directory: ./infra
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform validate
+          if terraform plan -input=false -no-color -out=tfplan \
+            -var="subscription_id=${TF_VAR_subscription_id}" \
+            -var="resource_group_name=${TF_VAR_resource_group_name}" \
+            -var="admin_ip_cidr=${TF_VAR_admin_ip_cidr}" \
+            -var="ssh_public_key=${TF_VAR_ssh_public_key}" \
+            -var="runtime_identity_id=${TF_VAR_runtime_identity_id}" \
+            -var="artifacts_storage_account_name=${TF_VAR_artifacts_storage_account_name}" \
+            -var="artifact_container_name=${TF_VAR_artifact_container_name}" \
+            -var="vm_name=${TF_VAR_vm_name}" \
+            > "$RUNNER_TEMP/terraform-plan.txt"; then
+            summary="$(grep -E '^(Plan: [0-9]+ to add|No changes[.])' "$RUNNER_TEMP/terraform-plan.txt" | tail -n 1 || true)"
+            if [[ -z "$summary" ]]; then
+              echo "Terraform plan completed without a recognizable sanitized summary." >&2
+              exit 1
+            fi
+            printf 'Terraform plan summary: %s\n' "$summary" >> "$GITHUB_STEP_SUMMARY"
+            echo "$summary"
+          else
+            echo "Terraform plan failed; review the Terraform diagnostic output above." >&2
+            exit 1
+          fi
+
+      - name: Apply the exact saved Terraform plan
+        working-directory: ./infra
+        shell: bash
+        run: |
+          set -euo pipefail
+          if terraform apply -input=false -auto-approve tfplan > "$RUNNER_TEMP/terraform-apply.txt"; then
+            summary="$(grep -E '^Apply complete!' "$RUNNER_TEMP/terraform-apply.txt" | tail -n 1 || true)"
+            if [[ -z "$summary" ]]; then
+              echo "Terraform apply completed without a recognizable summary." >&2
+              exit 1
+            fi
+            printf '%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY"
+            echo "$summary"
+          else
+            echo "Terraform apply failed; review the Terraform diagnostic output above." >&2
+            exit 1
+          fi
+
+      - name: Select and verify the release package
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$ROLLBACK_SHA" ]]; then
+            if [[ ! "$ROLLBACK_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "rollback_sha must be a full 40-character lowercase commit SHA." >&2
+              exit 1
+            fi
+            release_sha="$ROLLBACK_SHA"
+            mkdir -p dist
+            for file in founddesk.zip founddesk.zip.sha256; do
+              az storage blob download \
+                --auth-mode login \
+                --account-name "$AZURE_ARTIFACT_STORAGE_ACCOUNT" \
+                --container-name "$AZURE_ARTIFACT_CONTAINER" \
+                --name "releases/${release_sha}/${file}" \
+                --file "dist/${file}" \
+                --only-show-errors \
+                --overwrite
+            done
+          else
+            release_sha="$GITHUB_SHA"
+          fi
+
+          (cd dist && sha256sum --check founddesk.zip.sha256)
+          python3 - "$release_sha" <<'PY'
+          import json
+          import sys
+          from zipfile import ZipFile
+
+          expected_build = sys.argv[1]
+          with ZipFile("dist/founddesk.zip") as archive:
+              version = json.loads(archive.read("version.json"))
+              health = json.loads(archive.read("health.json"))
+          if version.get("build") != expected_build:
+              raise SystemExit("Package build does not match the selected release SHA.")
+          if health.get("status") != "ok" or health.get("service") != "founddesk":
+              raise SystemExit("Package health metadata is invalid.")
+          PY
+          echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Store immutable release package in Azure Blob Storage
+        if: ${{ steps.release.outputs.release_sha == github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_path="releases/${GITHUB_SHA}"
+          for file in founddesk.zip founddesk.zip.sha256; do
+            blob_name="${release_path}/${file}"
+            if [[ "$(az storage blob exists \
+              --auth-mode login \
+              --account-name "$AZURE_ARTIFACT_STORAGE_ACCOUNT" \
+              --container-name "$AZURE_ARTIFACT_CONTAINER" \
+              --name "$blob_name" \
+              --query exists -o tsv \
+              --only-show-errors)" == "true" ]]; then
+              az storage blob download \
+                --auth-mode login \
+                --account-name "$AZURE_ARTIFACT_STORAGE_ACCOUNT" \
+                --container-name "$AZURE_ARTIFACT_CONTAINER" \
+                --name "$blob_name" \
+                --file "$RUNNER_TEMP/existing-${file}" \
+                --only-show-errors \
+                --overwrite
+              if ! cmp --silent "dist/${file}" "$RUNNER_TEMP/existing-${file}"; then
+                echo "Refusing to overwrite a different artifact for release ${GITHUB_SHA}." >&2
+                exit 1
+              fi
+            else
+              az storage blob upload \
+                --auth-mode login \
+                --account-name "$AZURE_ARTIFACT_STORAGE_ACCOUNT" \
+                --container-name "$AZURE_ARTIFACT_CONTAINER" \
+                --name "$blob_name" \
+                --file "dist/${file}" \
+                --overwrite false \
+                --only-show-errors
+            fi
+          done
+
+      - name: Wait for the Azure VM
+        run: az vm wait --created --resource-group "$AZURE_RESOURCE_GROUP" --name "$AZURE_VM_NAME"
+
+      - name: Deploy and smoke-test the selected release
+        shell: bash
+        run: |
+          set -euo pipefail
+          identity_client_id="$(az identity show --ids "$AZURE_RUNTIME_IDENTITY_ID" --query clientId --output tsv)"
+          if [[ -z "$identity_client_id" ]]; then
+            echo "Could not resolve the VM managed identity client ID." >&2
+            exit 1
+          fi
+
+          encoded_script="$(base64 -w0 scripts/deploy-release.sh)"
+          printf -v quoted_script '%q' "$encoded_script"
+          printf -v quoted_account '%q' "$AZURE_ARTIFACT_STORAGE_ACCOUNT"
+          printf -v quoted_container '%q' "$AZURE_ARTIFACT_CONTAINER"
+          printf -v quoted_release '%q' "${{ steps.release.outputs.release_sha }}"
+          printf -v quoted_identity '%q' "$identity_client_id"
+          remote_command="printf '%s' ${quoted_script} | base64 -d | bash -s -- ${quoted_account} ${quoted_container} ${quoted_release} ${quoted_identity}"
+
+          result="$(az vm run-command invoke \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_VM_NAME" \
+            --command-id RunShellScript \
+            --scripts "$remote_command" \
+            --query 'value[].message' \
+            --output tsv)"
+          printf '%s\n' "$result"
+          expected_marker="FOUNDDESK_DEPLOYMENT_VERIFIED build=${{ steps.release.outputs.release_sha }}"
+          if ! grep -Fq "$expected_marker" <<< "$result"; then
+            echo "The VM did not return the expected deployment verification marker." >&2
+            exit 1
+          fi
+
+          {
+            echo "## Azure deployment"
+            echo "- Workflow run: [${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+            echo "- Source commit: \`${GITHUB_SHA}\`"
+            echo "- Deployed build: \`${{ steps.release.outputs.release_sha }}\`"
+            if [[ -n "$ROLLBACK_SHA" ]]; then
+              echo "- Package source: \`releases/${ROLLBACK_SHA}\` in Azure Blob Storage"
+            else
+              echo "- Package artifact: \`founddesk-${GITHUB_SHA}\`"
+            fi
+            echo "- VM smoke test: passed"
+          } >> "$GITHUB_STEP_SUMMARY"

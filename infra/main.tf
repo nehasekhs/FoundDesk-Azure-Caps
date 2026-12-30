@@ -16,7 +16,7 @@ data "azurerm_storage_account" "artifacts" {
 }
 
 resource "azurerm_storage_container" "releases" {
-  name                  = "founddesk-releases"
+  name                  = var.artifact_container_name
   storage_account_id    = data.azurerm_storage_account.artifacts.id
   container_access_type = "private"
 }
