@@ -15,7 +15,7 @@ if [[ ! "$storage_account" =~ ^[a-z0-9]{3,24}$ ||
       ! "$container" =~ ^[a-z0-9-]{3,63}$ ||
       ! "$release_sha" =~ ^[0-9a-f]{40}$ ||
       ! "$identity_client_id" =~ ^[0-9a-fA-F-]{36}$ ]]; then
-  echo "Invalid storage, container, release, or identity value." >&2
+  echo "Invalid storage account, container, release, or identity value." >&2
   exit 2
 fi
 

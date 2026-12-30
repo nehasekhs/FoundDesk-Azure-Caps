@@ -22,7 +22,7 @@ Reset if using a previous browser session. Six items, four unclaimed, two return
 ## GitHub Actions and Azure deployment
 The repository-root `.github/workflows/ci.yml` runs the item tests, Terraform formatting and validation checks, then creates a SHA-stamped ZIP containing only `site/` and publishes it as a GitHub Actions artifact. Pull requests run CI and package checks only; they do not receive an Azure token, access remote Terraform state, or deploy. A successful push to `main` proceeds to the protected Azure deployment job. A manual run on `main` runs CI and deploys the current commit; it has no rollback input.
 
-Before enabling the Azure job, configure the GitHub **`azure-production` environment** with required reviewers and restrict it to the protected `main` branch. Configure an Entra federated credential for this environment's GitHub OIDC subject (`repo:<owner>/<repository>:environment:azure-production`), audience `api://AzureADTokenExchange`. The approved service principal needs only the trainer-approved permissions to manage the FoundDesk resources and upload the release ZIP/checksum. The VM's existing user-assigned managed identity needs read access to the private release container. Do not add a client secret, storage key, SAS token, or private SSH key.
+Before enabling the Azure job, configure the GitHub **`azure-production` environment** with required reviewers and restrict it to the protected `main` branch. Configure an Entra federated credential for this environment's GitHub OIDC subject (`repo:<owner>/<repository>:environment:azure-production`), audience `api://AzureADTokenExchange`. The OIDC service principal needs `Virtual Machine Contributor` on the existing VM and `Storage Blob Data Contributor` on the release container or storage account. The VM's attached user-assigned managed identity needs `Storage Blob Data Reader` on the private release container. Do not add a client secret, storage key, SAS token, or private SSH key.
 
 Add these values as GitHub **environment variables** for `azure-production`:
 
@@ -32,17 +32,15 @@ Add these values as GitHub **environment variables** for `azure-production`:
 | `AZURE_TENANT_ID` | Entra tenant ID |
 | `AZURE_SUBSCRIPTION_ID` | Approved Azure subscription ID |
 | `AZURE_RESOURCE_GROUP` | Existing resource group used by the FoundDesk VM |
-| `AZURE_VM_NAME` | Terraform-managed FoundDesk VM name |
+| `AZURE_VM_NAME` | Existing FoundDesk VM name |
 | `RELEASE_STORAGE_ACCOUNT` | Storage account holding the private release container |
-| `RELEASE_CONTAINER` | Private release container; Terraform creates `founddesk-releases` |
-| `TF_STATE_RESOURCE_GROUP` | Resource group containing the pre-provisioned Terraform state account |
-| `TF_STATE_STORAGE_ACCOUNT` | Pre-provisioned remote-state storage account |
-| `TF_STATE_CONTAINER` | Team-specific private state container |
-| `TF_STATE_KEY` | Stable team-specific state blob name |
+| `RELEASE_CONTAINER` | Existing private release container (for example, `founddesk-releases`) |
 
-No additional GitHub variables or secrets are required by the deployment job. Its remaining Terraform inputs (including the approved SSH CIDR, public SSH key, and VM managed-identity resource ID) come from the checked-in `infra/terraform.tfvars`; the VM identity ID is exposed as a Terraform output for the deployment script. Review that file and keep its SSH key public-only. The workflow initializes the configured AzureRM backend using Entra/OIDC, saves a plan and applies that exact plan in the protected job. The saved plan and state are not uploaded as workflow artifacts. The deploy step stores immutable packages under `releases/<commit-sha>/`, then uses Azure VM Run Command to have the VM's managed identity download and checksum-verify the release, atomically activate it in Nginx, and verify the live health and version endpoints. If the smoke test fails, the VM attempts to restore its previous release and the workflow fails.
+The deployment uses only the existing Azure resources; it does not initialize Terraform, access remote state, create a storage container, or provision infrastructure. CI still checks Terraform formatting and configuration validity. The deployment reads the attached user-assigned identity's client ID from the VM resource (covered by VM read access) and uses it to obtain a token from IMDS. No client secret, storage key, SAS token, or extra GitHub secret is used.
 
-The Azure OIDC identity must be authorized for the resource group, the artifact container, and the remote-state container at the scopes required by the trainer. The state container and key must be dedicated to this team. GitHub workflow artifacts are retained for 30 days. On a failed deployment smoke test, the VM deploy script attempts to restore the immediately previous active release.
+The workflow stores immutable packages under `releases/<commit-sha>/`, then uses Azure VM Run Command to have the VM's managed identity download and checksum-verify the release, atomically activate it in Nginx, and verify the live health and version endpoints. If the smoke test fails, the VM attempts to restore its previous release and the workflow fails. The pre-created release container must exist before running deployment.
+
+The Azure OIDC identity does not need resource-group read or Terraform provisioning permissions for this deployment-only workflow. GitHub workflow artifacts are retained for 30 days. On a failed deployment smoke test, the VM deploy script attempts to restore the immediately previous active release.
 
 The site stores records in each browser's local storage, so Azure deployment publishes the static demo, not a shared production lost-and-found register. The existing Terraform configuration and VM must match the GitHub environment values before the first deployment. The workflow does not create or alter Entra identities or role assignments. V2 review-due filter and aging summary are described in the assignment.
 
