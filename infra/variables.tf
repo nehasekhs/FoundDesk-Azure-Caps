@@ -87,7 +87,7 @@ variable "ssh_public_key" {
 variable "bootstrap_script_path" {
   description = "Path to the cloud-init bootstrap script relative to infra/."
   type        = string
-  default     = "../../scripts/bootstrap.sh"
+  default     = "../scripts/bootstrap.sh"
 }
 
 variable "artifacts_storage_account_name" {
