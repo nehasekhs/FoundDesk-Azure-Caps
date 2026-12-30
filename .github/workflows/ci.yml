@@ -147,7 +147,6 @@ jobs:
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       ARM_USE_OIDC: "true"
       ARM_USE_AZUREAD: "true"
-      ROLLBACK_SHA: ${{ inputs.rollback_sha }}
       AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME }}
       AZURE_ARTIFACT_STORAGE_ACCOUNT: ${{ vars.RELEASE_STORAGE_ACCOUNT }}
