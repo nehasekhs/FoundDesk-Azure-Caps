@@ -1,0 +1,123 @@
+name: FoundDesk CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: founddesk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-validate-package:
+    name: Test, validate, and package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run application tests
+        run: node --test FoundDesk_Application/tests/items.test.js
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.0"
+
+      - name: Check Terraform formatting
+        working-directory: FoundDesk_Application/infra
+        run: terraform fmt -check -recursive
+
+      - name: Initialize Terraform without Azure backend
+        working-directory: FoundDesk_Application/infra
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
+      - name: Validate Terraform
+        working-directory: FoundDesk_Application/infra
+        run: terraform validate
+
+      - name: Package website
+        env:
+          BUILD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/site
+          cp -R FoundDesk_Application/site/. dist/site/
+
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          version_file = Path("dist/site/version.json")
+          version = json.loads(version_file.read_text())
+          version["build"] = os.environ["BUILD_SHA"]
+          version_file.write_text(json.dumps(version, separators=(",", ":")) + "\n")
+          PY
+
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          with ZipFile("dist/founddesk.zip", "w", ZIP_DEFLATED) as archive:
+              for file in sorted(Path("dist/site").rglob("*")):
+                  if file.is_file():
+                      archive.write(file, file.relative_to("dist/site"))
+          PY
+
+          cd dist
+          sha256sum founddesk.zip > founddesk.zip.sha256
+          sha256sum --check founddesk.zip.sha256
+
+      - name: Verify packaged site
+        env:
+          BUILD_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from zipfile import ZipFile
+
+          with ZipFile("dist/founddesk.zip") as archive:
+              files = set(archive.namelist())
+              required = {
+                  "index.html",
+                  "styles.css",
+                  "app.js",
+                  "items.js",
+                  "version.json",
+                  "health.json",
+              }
+              assert required <= files, f"Missing site files: {required - files}"
+              version = json.loads(archive.read("version.json"))
+              health = json.loads(archive.read("health.json"))
+
+          assert version["build"] == os.environ["BUILD_SHA"]
+          assert health["status"] == "ok"
+          assert health["service"] == "founddesk"
+          print("FoundDesk package verified")
+          PY
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: founddesk-${{ github.sha }}
+          path: |
+            dist/founddesk.zip
+            dist/founddesk.zip.sha256
+          if-no-files-found: error
+          retention-days: 30

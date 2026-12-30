@@ -1,0 +1,10 @@
+resource_group_name  = "RG-Birlasoft08"
+location             = "centralindia"
+project              = "founddesk"
+team                 = "t08"
+environment          = "lab"
+storage_account_name = "fdskt08store2026"
+vm_size              = "Standard_B2s"
+admin_username       = "azureuser"
+ssh_public_key       = "ssh-ed25519 AAAA... your_user@your_host"
+allowed_ssh_cidrs    = ["103.178.166.154/32"]
