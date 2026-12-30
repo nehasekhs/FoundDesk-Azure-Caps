@@ -8,11 +8,6 @@ on:
     branches:
       - main
   workflow_dispatch:
-    inputs:
-      rollback_sha:
-        description: "Optional 40-character commit SHA of a retained release to redeploy"
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -118,7 +113,6 @@ jobs:
           PY
 
       - name: Upload build artifact
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.rollback_sha == '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: founddesk-${{ github.sha }}
@@ -161,7 +155,6 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Download this run's package
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.rollback_sha == '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: founddesk-${{ github.sha }}
@@ -196,11 +189,6 @@ jobs:
               exit 1
             fi
           done
-          if [[ -n "$ROLLBACK_SHA" && ! "$ROLLBACK_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "rollback_sha must be a full 40-character lowercase commit SHA." >&2
-            exit 1
-          fi
-
       - name: Initialize Terraform with the protected remote state
         working-directory: ./infra
         run: |
@@ -265,26 +253,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -n "$ROLLBACK_SHA" ]]; then
-            if [[ ! "$ROLLBACK_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "rollback_sha must be a full 40-character lowercase commit SHA." >&2
-              exit 1
-            fi
-            release_sha="$ROLLBACK_SHA"
-            mkdir -p dist
-            for file in founddesk.zip founddesk.zip.sha256; do
-              az storage blob download \
-                --auth-mode login \
-                --account-name "$AZURE_ARTIFACT_STORAGE_ACCOUNT" \
-                --container-name "$AZURE_ARTIFACT_CONTAINER" \
-                --name "releases/${release_sha}/${file}" \
-                --file "dist/${file}" \
-                --only-show-errors \
-                --overwrite
-            done
-          else
-            release_sha="$GITHUB_SHA"
-          fi
+          release_sha="$GITHUB_SHA"
 
           (cd dist && sha256sum --check founddesk.zip.sha256)
           python3 - "$release_sha" <<'PY'
@@ -304,7 +273,6 @@ jobs:
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
 
       - name: Store immutable release package in Azure Blob Storage
-        if: ${{ steps.release.outputs.release_sha == github.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -383,10 +351,6 @@ jobs:
             echo "- Workflow run: [${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
             echo "- Source commit: \`${GITHUB_SHA}\`"
             echo "- Deployed build: \`${{ steps.release.outputs.release_sha }}\`"
-            if [[ -n "$ROLLBACK_SHA" ]]; then
-              echo "- Package source: \`releases/${ROLLBACK_SHA}\` in Azure Blob Storage"
-            else
-              echo "- Package artifact: \`founddesk-${GITHUB_SHA}\`"
-            fi
+            echo "- Package artifact: \`founddesk-${GITHUB_SHA}\`"
             echo "- VM smoke test: passed"
           } >> "$GITHUB_STEP_SUMMARY"
