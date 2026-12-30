@@ -38,7 +38,7 @@ Add these values as GitHub **environment variables** for `azure-production`:
 
 The deployment uses only the existing Azure resources; it does not initialize Terraform, access remote state, create a storage container, or provision infrastructure. CI still checks Terraform formatting and configuration validity. The deployment reads the attached user-assigned identity's client ID from the VM resource (covered by VM read access) and uses it to obtain a token from IMDS. No client secret, storage key, SAS token, or extra GitHub secret is used.
 
-The workflow stores immutable packages under `releases/<commit-sha>/`, then uses Azure VM Run Command to have the VM's managed identity download and checksum-verify the release, atomically activate it in Nginx, and verify the live health and version endpoints. If the smoke test fails, the VM attempts to restore its previous release and the workflow fails. The pre-created release container must exist before running deployment.
+The workflow stores immutable packages under `releases/<commit-sha>/`, then uses Azure VM Run Command to have the VM's managed identity download and checksum-verify the release, set static files and directories readable/traversable by Nginx, atomically activate the release, and verify the live health and version endpoints. If the smoke test fails, the VM attempts to restore its previous release and the workflow fails. The pre-created release container must exist before running deployment.
 
 The Azure OIDC identity does not need resource-group read or Terraform provisioning permissions for this deployment-only workflow. GitHub workflow artifacts are retained for 30 days. On a failed deployment smoke test, the VM deploy script attempts to restore the immediately previous active release.
 

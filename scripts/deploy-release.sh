@@ -90,11 +90,13 @@ PY
 mkdir -p /var/www/founddesk/releases
 stage_dir="$(mktemp -d /var/www/founddesk/releases/.${release_sha}.XXXXXX)"
 unzip -q "$work_dir/founddesk.zip" -d "$stage_dir"
+chmod -R a+rX "$stage_dir"
 if [[ -d "$release_dir" ]]; then
   if ! diff -qr "$stage_dir" "$release_dir"; then
     echo "The existing release directory does not match the verified package." >&2
     exit 1
   fi
+  chmod -R a+rX "$release_dir"
   rm -rf -- "$stage_dir"
   stage_dir=""
 else
@@ -144,13 +146,30 @@ fi
 
 verify_live_release() {
   local expected_build="$1"
-  curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 2 \
-    http://127.0.0.1/ >/dev/null &&
-    curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 2 \
-      http://127.0.0.1/health.json -o "$work_dir/health.json" &&
-    curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 2 \
-      http://127.0.0.1/version.json -o "$work_dir/version.json" &&
-    python3 - "$work_dir/health.json" "$work_dir/version.json" "$expected_build" <<'PY'
+  local status
+
+  status="$(curl --silent --show-error --retry 10 --retry-connrefused --retry-delay 2 \
+    --output /dev/null --write-out '%{http_code}' http://127.0.0.1/)"
+  if [[ "$status" != "200" ]]; then
+    echo "FoundDesk homepage returned HTTP ${status}." >&2
+    return 1
+  fi
+
+  status="$(curl --silent --show-error --retry 10 --retry-connrefused --retry-delay 2 \
+    --output "$work_dir/health.json" --write-out '%{http_code}' http://127.0.0.1/health.json)"
+  if [[ "$status" != "200" ]]; then
+    echo "FoundDesk health endpoint returned HTTP ${status}." >&2
+    return 1
+  fi
+
+  status="$(curl --silent --show-error --retry 10 --retry-connrefused --retry-delay 2 \
+    --output "$work_dir/version.json" --write-out '%{http_code}' http://127.0.0.1/version.json)"
+  if [[ "$status" != "200" ]]; then
+    echo "FoundDesk version endpoint returned HTTP ${status}." >&2
+    return 1
+  fi
+
+  python3 - "$work_dir/health.json" "$work_dir/version.json" "$expected_build" <<'PY'
 import json
 import sys
 
