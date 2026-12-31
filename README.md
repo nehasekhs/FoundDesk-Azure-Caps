@@ -1,4 +1,4 @@
-# FoundDesk — Campus Lost & Found (v1.0.0)
+# FoundDesk — Campus Lost & Found (v2.0.0)
 
 Static HTML, CSS and JavaScript demo. No database, npm install or Docker required. Browser-local storage is not a shared production lost-and-found register. Use fictional item descriptions only. Python 3 and Node.js 20+ recommended.
 
@@ -16,8 +16,10 @@ curl.exe -f http://localhost:8000/version.json
 ```
 Linux/macOS use curl.
 
-## Initial acceptance
-Reset if using a previous browser session. Six items, four unclaimed, two returned; version 1.0.0. Filter Stationery + search Library: F101 only. Clear filters. Register "Blue water bottle", Library, Accessories, 2026-12-28: F107, counts 7/5/2. Refresh preserves record. Mark F107 returned: 7/4/3; undo: 7/5/2. Reset: 6/4/2. Blank fields or invalid calendar date rejected. Six Node tests pass. The health JSON indicates static reachability, not a backend health check.
+## Acceptance checks
+Reset if using a previous browser session. Six items, four unclaimed, two returned. Filter Stationery + search Library: F101 only. Register "Blue water bottle", Library, Accessories, 2026-12-28: F107; counts become 7/5/2. Refresh preserves records. Mark F107 returned: 7/4/3; undo: 7/5/2. Blank fields or invalid calendar dates are rejected.
+
+V2 release is 2.0.0. The review as-of date defaults to 2026-12-28 and persists across refresh. At that date, the independent Review due count is 2 (F101 at 10 days, F102 at 8 days). Review due only + Stationery + Library shows only F101 and does not change the dashboard count. Setting the review date to 2026-12-27 keeps two due items; setting it to 2026-12-26 leaves only F101 due. An unclaimed future-dated item is excluded from due totals and shows a future-date message. Registering an unclaimed item found 2026-12-21 raises the due count to 3; marking it returned lowers it to 2; undoing the return restores 3. Reset restores the default date, clears filters, and returns to six seed items/two due. Automated tests run with `node --test tests/items.test.js`. The health JSON indicates static reachability, not a backend health check.
 
 ## GitHub Actions and Azure deployment
 The repository-root `.github/workflows/ci.yml` runs the item tests, Terraform formatting and validation checks, then creates a SHA-stamped ZIP containing only `site/` and publishes it as a GitHub Actions artifact. Pull requests run CI and package checks only; they do not receive an Azure token, access remote Terraform state, or deploy. A successful push to `main` proceeds to the protected Azure deployment job. A manual run on `main` runs CI and deploys the current commit; it has no rollback input.
